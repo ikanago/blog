@@ -553,6 +553,21 @@ pre tt:after {
   text-align: right;
 }
 
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  justify-content: center;
+  list-style: none;
+  margin: 1.5rem 0;
+  padding: 0;
+}
+
+.tags a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 /* Biography */
 .biography_container {
   display: flex;
