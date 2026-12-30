@@ -17,6 +17,7 @@
   "license": "MIT",
   "scripts": {
     "build": "tsx build.ts",
+    "test": "node --test build.test.mjs",
     "dev": "tsx dev.ts",
     "fmt": "npx @biomejs/biome format --write ."
   },

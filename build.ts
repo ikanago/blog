@@ -1,5 +1,6 @@
-import fs from "fs";
-import path from "path";
+import { Buffer } from "node:buffer";
+import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import matter from "gray-matter";
 import { marked, Renderer } from "marked";
@@ -74,6 +75,9 @@ function loadPost(filename: string): Post {
   // slug は frontmatter から取得 (例: "/became-atcoder-green") 、先頭スラッシュを除去
   const rawSlug: string = data.slug ?? `/${slug}`;
   const cleanSlug = rawSlug.replace(/^\//, "");
+  const tags: string[] = Array.isArray(data.tags)
+    ? data.tags.filter((tag) => typeof tag === "string")
+    : [];
 
   return {
     frontmatter: {
@@ -82,7 +86,7 @@ function loadPost(filename: string): Post {
       description: data.excerpt ?? null,
       createdAt: data.createdAt ?? "",
       updatedAt: data.updatedAt ?? "",
-      tags: data.tags ?? [],
+      tags: Array.from(new Set(tags.map((tag) => tag.trim()).filter(Boolean))),
       isPublished: data.status === "published",
     },
     content,
@@ -138,6 +142,7 @@ function layout(title: string, body: string): string {
       <nav>
         <ul class="header_ul">
           <li class="header_li"><a href="/" class="header_link">Home</a></li>
+          <li class="header_li"><a href="/tags" class="header_link">Tags</a></li>
           <li class="header_li"><a href="/about" class="header_link">About</a></li>
         </ul>
       </nav>
@@ -159,8 +164,8 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
-// トップページ（記事一覧）
-function buildIndexPage(posts: Post[]) {
+// トップページとタグ別ページで共通の記事一覧
+function buildPostList(posts: Post[], dir: string, heading: string) {
   const articles = posts
     .map(
       (post) => `
@@ -175,26 +180,73 @@ function buildIndexPage(posts: Post[]) {
 
   const body = `
   <div style="padding-top: 2rem;">
-    <h1>${escapeHtml(TITLE)}</h1>
+    <h1>${escapeHtml(heading)}</h1>
     <section class="articles_section">
       ${articles}
     </section>
   </div>`;
 
-  fs.writeFileSync(path.join(DIST_DIR, "index.html"), layout(TITLE, body));
-  console.log("Generated: dist/index.html");
+  const title = heading === TITLE ? TITLE : `${heading} - ${TITLE}`;
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "index.html");
+  fs.writeFileSync(file, layout(title, body));
+  console.log(`Generated: ${path.relative(process.cwd(), file)}`);
+}
+
+// 記号や日本語を含むタグも URL とディレクトリ名に共通の一つのパス要素にする
+function tagSlug(tag: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(tag)
+    ? tag
+    : `~${Buffer.from(tag).toString("base64url")}`;
+}
+
+function tagLink(tag: string, count?: number): string {
+  const label = `#${escapeHtml(tag)}${count === undefined ? "" : ` (${count})`}`;
+  return `<li><a href="/tags/${tagSlug(tag)}">${label}</a></li>`;
+}
+
+function buildTagPages(posts: Post[]) {
+  const byTag = new Map<string, Post[]>();
+  for (const post of posts) {
+    for (const tag of post.frontmatter.tags) {
+      const group = byTag.get(tag) ?? [];
+      group.push(post);
+      byTag.set(tag, group);
+    }
+  }
+
+  const dir = path.join(DIST_DIR, "tags");
+  fs.mkdirSync(dir, { recursive: true });
+  const links = [];
+  const groups = Array.from(byTag).sort(([a], [b]) => a.localeCompare(b, "ja"));
+  for (const [tag, group] of groups) {
+    buildPostList(group, path.join(dir, tagSlug(tag)), `#${tag}`);
+    links.push(tagLink(tag, group.length));
+  }
+
+  const body = `
+  <div style="padding-top: 2rem;">
+    <h1>Tags</h1>
+    <ul class="tags">${links.join("\n")}</ul>
+  </div>`;
+  fs.writeFileSync(
+    path.join(dir, "index.html"),
+    layout(`Tags - ${TITLE}`, body),
+  );
 }
 
 // 記事ページ
 function buildPostPage(post: Post) {
   const { frontmatter, content } = post;
   const htmlContent = renderMarkdown(content);
+  const tags = frontmatter.tags.map((tag) => tagLink(tag)).join("\n");
 
   const body = `
   <article class="blogPostContainer" itemscope itemtype="http://schema.org/Article">
     <h1>${escapeHtml(frontmatter.title)}</h1>
     ${frontmatter.createdAt ? `<p class="date">Created at ${escapeHtml(frontmatter.createdAt)}</p>` : ""}
     ${frontmatter.updatedAt ? `<p class="date">Updated at ${escapeHtml(frontmatter.updatedAt)}</p>` : ""}
+    ${tags ? `<ul class="tags">${tags}</ul>` : ""}
     <div class="blogPost">
       ${htmlContent}
     </div>
@@ -281,7 +333,8 @@ export function build() {
   const posts = getAllPosts();
   console.log(`Found ${posts.length} published posts.`);
 
-  buildIndexPage(posts);
+  buildPostList(posts, DIST_DIR, TITLE);
+  buildTagPages(posts);
   for (const post of posts) {
     buildPostPage(post);
   }
